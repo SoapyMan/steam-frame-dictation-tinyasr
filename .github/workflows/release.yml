@@ -9,6 +9,10 @@ on:
         description: 'Release version/name (for manual test builds)'
         required: false
         default: manual
+      tag:
+        description: 'Tag of a published release to build and attach the files to (empty: only a test build)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -21,6 +25,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
       - name: Install build dependencies
         run: |
@@ -52,7 +57,7 @@ jobs:
           test -s dist/steam-frame-dictation-*/third_party/tinyasr-LICENSE
         env:
           TINYASR_DIR: /tmp/tinyasr
-          VERSION: ${{ github.event.release.tag_name || inputs.version }} 
+          VERSION: ${{ github.event.release.tag_name || inputs.tag || inputs.version }} 
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
@@ -63,9 +68,10 @@ jobs:
             dist/*.sha256
 
       - name: Publish GitHub release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.tag
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
           files: |
             dist/*.tar.gz
             dist/*.sha256
