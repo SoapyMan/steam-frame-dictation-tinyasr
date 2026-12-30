@@ -77,7 +77,8 @@ The daemon exclusively grabs the aux input device while running. This means that
 first language counts when none is clear. Name only those you dictate in: fewer are easier to tell apart, and each
 model takes memory.
 
-Only English and Russian were tried by voice on a Steam Frame so far.
+Only English and Russian were tried by voice on a Steam Frame so far. French, German, Japanese, Polish and Ukrainian
+were tried with two recordings each from [FLEURS](https://huggingface.co/datasets/google/fleurs), the others not at all.
 
 With several languages, each phrase (up to a short pause) is recognized in the one it is spoken in. A phrase is in one
 language as a whole: English names inside Russian speech come out in either script, which the dictionary can fix.
