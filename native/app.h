@@ -15,6 +15,9 @@
 #define DEFAULT_VAD_MODEL "/home/steamos/voice-dictation/models/tinyasr/silero_vad.onnx"
 #define DEFAULT_LID_MODEL "/home/steamos/voice-dictation/models/tinyasr/tinylid.bin"
 #define DEFAULT_TRIGGER_KEY 353
+#ifndef DEFAULT_MIN_TRANSCRIBE_RMS
+#define DEFAULT_MIN_TRANSCRIBE_RMS 150
+#endif
 #ifndef GIT_REVISION
 #define GIT_REVISION "unknown"
 #endif
@@ -38,7 +41,7 @@ typedef struct app {
     double actionable_pause, final_pause, silence_threshold, no_speech_timeout, preroll, warmup;
     double min_segment_seconds, min_transcribe_rms;
     double duck_volume, saved_volume;
-    bool no_sounds, dry_run, quiet, duck_enabled, has_saved_volume;
+    bool no_sounds, dry_run, quiet, live_text, duck_enabled, has_saved_volume;
     int ufd;
     struct whisper_context *whisper_ctx;
     seg_queue segq;
@@ -72,8 +75,12 @@ void type_text(int fd, const char *s);
 bool output_text(app *a, const char *s);
 bool gamescope_type_text(const char *socket, const char *text);
 uint32_t nested_desktop_pid(const char *display);
-int desktop_layout_us(uint32_t pid);
-void desktop_layout_restore(uint32_t pid, int layout);
+// The nested Desktop's keyboard layouts; index: their places in its list, -1 if missing.
+enum layout { LAYOUT_US, LAYOUT_RU, LAYOUT_UA, LAYOUTS };
+struct desktop_layouts { uint32_t pid; int index[LAYOUTS], original, current; };
+void desktop_layouts_read(uint32_t pid, struct desktop_layouts *l);
+bool desktop_layout_use(struct desktop_layouts *l, enum layout which);
+void desktop_layouts_restore(struct desktop_layouts *l);
 void *type_thread_main(void *vp);
 
 // audio capture
@@ -88,6 +95,16 @@ void audio_policy_volume_up(app *a);
 // transcriber
 char *trim_dup(const char *s);
 void *segment_thread_main(void *vp);
+char *transcribe_segment(app *a, const struct bytes *pcm, bool preview); // the text, or NULL if there is none
+
+// live text
+void caption_start(app *a);
+void caption_stop(void);
+void caption_begin(void);                          // a dictation starts
+void caption_audio(const struct bytes *segment);   // more of the phrase being said
+void caption_commit(void);                         // it goes to the transcriber
+void caption_final(const char *text);              // and comes back
+void caption_end(void);
 
 // dictionary
 bool dictionary_load(const char *path);
@@ -97,7 +114,7 @@ char *dictionary_apply(char *text);
 // speech backend: transcriber_whisper.c or transcriber_tinyasr.c, chosen at build time (make BACKEND=...)
 void backend_quiet(void);
 bool backend_load(app *a);
-char *backend_transcribe(app *a, const uint8_t *pcm, size_t n);
+char *backend_transcribe(app *a, const uint8_t *pcm, size_t n, bool preview); // preview: of an unfinished phrase
 void backend_free(app *a);
 
 // session controller

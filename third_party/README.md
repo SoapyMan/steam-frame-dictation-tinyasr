@@ -10,6 +10,8 @@ Steam Frame Dictation is MIT licensed; see the root LICENSE.
 - Silero VAD model `silero_vad.onnx`: MIT, see `silero-vad-LICENSE` and
   https://github.com/snakers4/silero-vad.
 - `gamescope/gamescope-input-method.xml`: Gamescope's input-method protocol; its license is in the file.
+- `openvr/openvr_capi.h`: from Valve's OpenVR 2.15.6, https://github.com/ValveSoftware/openvr, BSD 3-Clause, see
+  `openvr/LICENSE`. The OpenVR library itself is SteamOS's.
 - The way text is given to Gamescope and to the nested KDE Desktop follows what
   [Steam Frame Full Keyboard](https://github.com/TaiKeid/steam-frame-full-keyboard) (MIT, Copyright (c) 2026 TaiKeid
   and contributors) found out and documented.

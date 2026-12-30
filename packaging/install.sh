@@ -173,7 +173,10 @@ for file in "$MODEL_DIR"/*.tzf; do
 done
 [[ -e "$CONFIG_DIR/dictionary.txt" ]] || install -m 0644 "$ROOT_DIR/dictionary.txt" "$CONFIG_DIR/dictionary.txt"
 if [[ -n "${SFD_LANG:-}" || ! -e "$CONFIG_DIR/options" ]]; then
-  printf '# To change the languages, run the installer again with SFD_LANG=de,en for example: it gets their models.\n# Several are told apart for each phrase.\nLANGUAGES=%s\n' "$LANGUAGES" > "$CONFIG_DIR/options"
+  printf '# To change the languages, run the installer again with SFD_LANG=de,en for example: it gets their models.\n# Several are told apart for each phrase.\nLANGUAGES=%s\n' "$LANGUAGES" > "$CONFIG_DIR/options.new"
+  # The other options stay as they are.
+  { grep -s '^OPTIONS=' "$CONFIG_DIR/options" || printf '# More options, such as --no-live-text: see --help\nOPTIONS=\n'; } >> "$CONFIG_DIR/options.new"
+  mv "$CONFIG_DIR/options.new" "$CONFIG_DIR/options"
 fi
 if [[ -f "$ROOT_DIR/README.md" ]]; then
   install -m 0644 "$ROOT_DIR/README.md" "$INSTALL_DIR/README.md"
@@ -189,7 +192,7 @@ After=pipewire.service pipewire-pulse.service
 [Service]
 Type=simple
 EnvironmentFile=$CONFIG_DIR/options
-ExecStart=$INSTALL_DIR/bin/$APP_NAME --asr-model $MODEL_DIR --vad-model $MODEL_DIR/silero_vad.onnx --lid-model $MODEL_DIR/tinylid.bin --lang \${LANGUAGES} --dictionary $CONFIG_DIR/dictionary.txt --quiet
+ExecStart=$INSTALL_DIR/bin/$APP_NAME --asr-model $MODEL_DIR --vad-model $MODEL_DIR/silero_vad.onnx --lid-model $MODEL_DIR/tinylid.bin --lang \${LANGUAGES} --dictionary $CONFIG_DIR/dictionary.txt --quiet \$OPTIONS
 Restart=on-failure
 RestartSec=2
 

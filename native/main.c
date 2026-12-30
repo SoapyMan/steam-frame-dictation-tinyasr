@@ -82,7 +82,7 @@ static int transcribe_wav(app *a) {
             fmt_ok = q[0]==1 && q[1]==0 && q[2]==1 && q[3]==0 && le32(q+4)==16000 && q[14]==16 && q[15]==0;
         } else if(!memcmp(b.p+at,"data",4)) {
             if(!fmt_ok) break;
-            double t0=monotonic_s(); char *text=backend_transcribe(a,b.p+body,len&~(size_t)1); double dt=monotonic_s()-t0;
+            double t0=monotonic_s(); char *text=backend_transcribe(a,b.p+body,len&~(size_t)1,false); double dt=monotonic_s()-t0;
             printf("%s\n",text); fprintf(stderr,"%.2fs audio in %.3fs\n",len/32000.0,dt);
             rc=*text?0:1; free(text); goto out;
         }
@@ -123,7 +123,7 @@ static void usage(FILE *out, const char *argv0) {
         "  --no-speech-timeout N          Stop if no speech detected (default: 8.0 seconds)\n"
         "  --silence-threshold N          PCM RMS speech threshold (default: 100)\n"
         "  --min-segment-seconds N        Minimum transcribed segment duration (default: 0.6)\n"
-        "  --min-transcribe-rms N         Minimum segment PCM RMS (default: 150)\n\n"
+        "  --min-transcribe-rms N         Minimum segment PCM RMS (default: 0; Whisper: 150)\n\n"
         "Whisper:\n"
         "  --whisper-model PATH          Model file\n"
         "                                default: " DEFAULT_WHISPER_MODEL "\n"
@@ -154,6 +154,7 @@ static void usage(FILE *out, const char *argv0) {
         "Audio feedback:\n"
         "  --duck-volume N               Playback volume cap while listening\n"
         "                                (default: 0.15; 1.0 = 100%, not a multiplier)\n"
+        "  --no-live-text                No panel in VR with the text while you speak\n"
         "  --no-duck                     Disable playback ducking\n"
         "  --start-sound PATH            Start chime (default: " DEFAULT_START_SOUND ")\n"
         "  --end-sound PATH              Stop chime (default: " DEFAULT_END_SOUND ")\n"
@@ -166,7 +167,7 @@ static void usage(FILE *out, const char *argv0) {
 }
 
 static app default_app(void) {
-    return (app){.device=DEFAULT_DEVICE,.uinput=DEFAULT_UINPUT,.source=NULL,.start_sound=DEFAULT_START_SOUND,.end_sound=DEFAULT_END_SOUND,.whisper_model=DEFAULT_WHISPER_MODEL,.asr_model=DEFAULT_ASR_MODEL,.vad_model=DEFAULT_VAD_MODEL,.lid_model=DEFAULT_LID_MODEL,.lang="en",.asr_threads=2,.dict_score=2.0,.text_output="auto",.text_socket="gamescope-0",.display=":0",.key=DEFAULT_TRIGGER_KEY,.rate=16000,.chunk_bytes=1600,.whisper_threads=4,.whisper_audio_ctx=0,.whisper_max_tokens=0,.actionable_pause=0.35,.final_pause=3.0,.silence_threshold=100.0,.no_speech_timeout=8.0,.preroll=0.3,.warmup=0.2,.min_segment_seconds=0.6,.min_transcribe_rms=150.0,.duck_volume=0.15,.duck_enabled=true,.ufd=-1};
+    return (app){.device=DEFAULT_DEVICE,.uinput=DEFAULT_UINPUT,.source=NULL,.start_sound=DEFAULT_START_SOUND,.end_sound=DEFAULT_END_SOUND,.whisper_model=DEFAULT_WHISPER_MODEL,.asr_model=DEFAULT_ASR_MODEL,.vad_model=DEFAULT_VAD_MODEL,.lid_model=DEFAULT_LID_MODEL,.lang="en",.asr_threads=2,.dict_score=2.0,.text_output="auto",.text_socket="gamescope-0",.display=":0",.key=DEFAULT_TRIGGER_KEY,.rate=16000,.chunk_bytes=1600,.whisper_threads=4,.whisper_audio_ctx=0,.whisper_max_tokens=0,.actionable_pause=0.35,.final_pause=3.0,.silence_threshold=100.0,.no_speech_timeout=8.0,.preroll=0.3,.warmup=0.2,.min_segment_seconds=0.6,.min_transcribe_rms=DEFAULT_MIN_TRANSCRIBE_RMS,.duck_volume=0.15,.duck_enabled=true,.live_text=true,.ufd=-1};
 }
 
 int main(int argc, char **argv) {
@@ -207,6 +208,7 @@ int main(int argc, char **argv) {
         else if(!strcmp(argv[i],"--start-sound")){NEEDVAL(); a.start_sound=argv[++i];}
         else if(!strcmp(argv[i],"--end-sound")){NEEDVAL(); a.end_sound=argv[++i];}
         else if(!strcmp(argv[i],"--duck-volume")){NEEDVAL(); a.duck_volume=atof(argv[++i]);}
+        else if(!strcmp(argv[i],"--no-live-text")) a.live_text=false;
         else if(!strcmp(argv[i],"--no-duck")) a.duck_enabled=false;
         else if(!strcmp(argv[i],"--dry-run")) a.dry_run=true;
         else if(!strcmp(argv[i],"--quiet")) a.quiet=true;
@@ -238,6 +240,7 @@ int main(int argc, char **argv) {
     fprintf(stderr,"\n");
     segq_init(&a.segq); textq_init(&a.textq);
     pthread_t st, tt; pthread_create(&st,NULL,segment_thread_main,&a); pthread_create(&tt,NULL,type_thread_main,&a);
+    if(a.live_text) caption_start(&a);
     int efd=open(a.device,O_RDONLY|O_NONBLOCK); if(efd<0){perror("open input"); return 1;}
     int one=1; ioctl(efd, EVIOCGRAB, &one);
     struct input_event ev;
@@ -261,6 +264,7 @@ int main(int argc, char **argv) {
         }
     }
     one=0; ioctl(efd, EVIOCGRAB, &one); close(efd);
+    caption_stop();
     segq_done(&a.segq); pthread_join(st,NULL); pthread_join(tt,NULL);
     if(a.ufd>=0){ ioctl(a.ufd, UI_DEV_DESTROY); close(a.ufd); }
     backend_free(&a);

@@ -28,6 +28,18 @@ static bool is_bad_text(const char *text) {
     return false;
 }
 
+// The backend takes one call at a time: the live text asks for previews meanwhile.
+static pthread_mutex_t backend_mu = PTHREAD_MUTEX_INITIALIZER;
+
+char *transcribe_segment(app *a, const struct bytes *pcm, bool preview) {
+    if ((double)pcm->n / 2.0 / (double)a->rate < a->min_segment_seconds || pcm_rms(pcm->p, pcm->n) < a->min_transcribe_rms) return NULL;
+    pthread_mutex_lock(&backend_mu);
+    char *text = backend_transcribe(a, pcm->p, pcm->n, preview);
+    pthread_mutex_unlock(&backend_mu);
+    if (preview && text && is_bad_text(text)) { free(text); return NULL; }
+    return text;
+}
+
 void *segment_thread_main(void *vp) {
     app *a = vp; struct bytes pcm={0}; bool append_return=false;
     while(segq_pop(&a->segq, &pcm, &append_return)) {
@@ -36,10 +48,12 @@ void *segment_thread_main(void *vp) {
             double rms = pcm_rms(pcm.p, pcm.n);
             if (duration < a->min_segment_seconds || rms < a->min_transcribe_rms) {
                 fprintf(stderr,"drop segment: %.2fs rms %.0f\n", duration, rms);
+                caption_final(NULL);
                 bytes_free(&pcm);
             } else {
                 double t0=monotonic_s();
-                char *text = backend_transcribe(a, pcm.p, pcm.n);
+                char *text = transcribe_segment(a, &pcm, false);
+                caption_final(text && !is_bad_text(text) ? text : NULL);
                 if(text && *text && !is_bad_text(text)) {
                     if (a->quiet) fprintf(stderr,"heard: <redacted> (%.2fs)\n", monotonic_s()-t0);
                     else fprintf(stderr,"heard: '%s' (%.2fs)\n", text, monotonic_s()-t0);

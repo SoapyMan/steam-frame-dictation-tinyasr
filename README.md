@@ -8,6 +8,7 @@ changes:
 - **[TinyASR](https://github.com/dkaraush/tinyasr) instead of Whisper `tiny.en`**: a phrase takes well under 0.2 s.
 - **Over 70 languages**: the installer gets the models for yours, and the language of each phrase is detected.
 - **Text goes in through Gamescope**, so it does not depend on the active keyboard layout and can be in any script.
+- **Live text**: a panel in VR shows what is heard while you speak.
 - **A dictionary** for names and words the model does not know.
 
 MIT licensed. See [LICENSE](LICENSE) and [third-party notices](third_party/README.md).
@@ -43,6 +44,7 @@ Your settings are in `~/.config/steam-frame-dictation`, which upgrades and `--un
 service after a change:
 
 - `options`: the languages. A new one needs its model, so run the installer with `SFD_LANG` instead.
+- `options`, `OPTIONS=`: more [options](#command-line-reference), such as `--no-live-text`.
 - `dictionary.txt`: [your own words](#dictionary).
 
 It takes the place of the original Steam Frame Dictation, as both use the same service and folder.
@@ -83,12 +85,20 @@ were tried with two recordings each from [FLEURS](https://huggingface.co/dataset
 With several languages, each phrase (up to a short pause) is recognized in the one it is spoken in. A phrase is in one
 language as a whole: English names inside Russian speech come out in either script, which the dictionary can fix.
 
+### Live text
+
+While you speak, the text shows below your gaze, in the manner of Half-Life 2's closed captions: each phrase is a line,
+amber (the game's color for the player) while it may still change and white once it is done. It is a SteamVR overlay, so
+it shows over games, Steam and the Desktop. It costs about 30 MB of memory, and some CPU time only while you speak.
+`--no-live-text` turns it off.
+
 ### Text output
 
 - **Games, Steam and other Gamescope windows:** the text is inserted through Gamescope's input-method protocol.
-- **SteamOS Desktop:** Gamescope cannot insert text there. English is typed as keys, with the Desktop's US layout
-  switched on meanwhile; other letters are entered as Ctrl+Shift+U codes, about 0.1 s each, which works in applications
-  that use IBus.
+- **SteamOS Desktop:** Gamescope cannot insert text there, so it is typed as keys, with the Desktop's US, Russian or
+  Ukrainian layout switched on meanwhile. Add the layout in System Settings > Keyboard if yours is missing. Characters
+  that none of them has are entered as Ctrl+Shift+U codes, about 0.1 s each: the codes show for a moment, and it takes
+  applications that use IBus.
 
 ### Dictionary
 
@@ -127,12 +137,12 @@ The Whisper runs used an audio context of 768 and a limit of 32 tokens, as the o
 a benchmark of accuracy. Detecting the language adds up to about 0.03 s. On the Frame's GPU,
 [tinyasr-gpu](https://github.com/pfrankov/tinyasr-gpu) was no faster than this on short phrases.
 
-Known limits: very short words, such as a lone "да", may give no text, and a word cut short may end in "...".
+Known limits: very short words said alone may still give no text, and a word cut short may end in "...".
 
 ## Build
 
-On ARM64 Linux with a C compiler, make, Rust, `wayland-scanner` and the development files of wayland-client and xcb
-(the `steamrt4` ARM64 SDK container has all but Rust), with both repositories next to each other:
+On ARM64 Linux with a C compiler, make, Rust, `wayland-scanner` and the development files of wayland-client, xcb and
+pangocairo (the `steamrt4` ARM64 SDK container has all but Rust), with both repositories next to each other:
 
 ```bash
 git clone https://github.com/dkaraush/tinyasr
@@ -224,7 +234,7 @@ Most of these were achieved via trial and error / manual testing:
 | `--no-speech-timeout N` | End the session if no speech is detected; `8.0` seconds. |
 | `--silence-threshold N` | PCM RMS threshold for speech detection; `100`. |
 | `--min-segment-seconds N` | Drop segments shorter than this before transcription; `0.6` seconds. |
-| `--min-transcribe-rms N` | Drop segments below this whole-segment PCM RMS; `150`. |
+| `--min-transcribe-rms N` | Drop segments below this whole-segment PCM RMS; `0`, with Whisper `150`. |
 
 RMS values are in signed 16-bit PCM amplitude units, not dB. Segment duration includes any retained leading/trailing audio; these filters are not a speech-recognition confidence score.
 
@@ -247,6 +257,12 @@ RMS values are in signed 16-bit PCM amplitude units, not dB. Segment duration in
 | `--text-output MODE` | `auto`; `gamescope` or `desktop` to always use that way. |
 | `--text-socket NAME` | Gamescope's Wayland socket; `gamescope-0`. |
 | `--display NAME` | Gamescope's X display, read to see the focus; `:0`. |
+
+### Live text
+
+| Flag | Behavior / default |
+| --- | --- |
+| `--no-live-text` | No panel in VR with the text while you speak. |
 
 ### Testing
 

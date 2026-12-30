@@ -172,28 +172,39 @@ static bool set_layout(uint32_t pid, int index) {
     return layouts_call(pid, call, reply, sizeof(reply)) && !strncmp(reply, "b true", 6);
 }
 
-// Switches the Desktop to its US layout, which the key codes typed there assume. Returns the layout to give to
-// desktop_layout_restore(), or -1 if nothing was changed.
-int desktop_layout_us(uint32_t pid) {
+// Finds the Desktop's layouts that this program knows the keys of, in their standard variants.
+void desktop_layouts_read(uint32_t pid, struct desktop_layouts *l) {
+    static const char *const names[LAYOUTS] = {[LAYOUT_US] = "us", [LAYOUT_RU] = "ru", [LAYOUT_UA] = "ua"};
     char list[4096], now[64];
     unsigned current;
-    if (!pid || !layouts_call(pid, "getLayoutsList", list, sizeof(list)) || !layouts_call(pid, "getLayout", now, sizeof(now)) || sscanf(now, "u %u", &current) != 1) return -1;
-    // a(sss) 2 "us" "" "English (US)" "ru" "" "Russian"
-    int field = 0, us = -1;
-    for (const char *p = strchr(list, '"'); p && us < 0; field++) {
+    *l = (struct desktop_layouts){.pid = pid, .index = {-1, -1, -1}, .original = -1, .current = -1};
+    if (!pid || !layouts_call(pid, "getLayoutsList", list, sizeof(list)) || !layouts_call(pid, "getLayout", now, sizeof(now)) || sscanf(now, "u %u", &current) != 1) return;
+    l->original = l->current = (int)current;
+    // Name, variant and description of each: a(sss) 2 "us" "" "English (US)" "ru" "" "Russian"
+    int field = 0, known = -1;
+    for (const char *p = strchr(list, '"'); p; field++) {
         const char *end = strchr(p + 1, '"');
         if (!end) break;
-        if (field % 3 == 0 && end - p == 3 && !strncmp(p + 1, "us", 2)) us = field / 3;
+        size_t n = (size_t)(end - p - 1);
+        if (field % 3 == 0) {
+            known = -1;
+            for (int i = 0; i < LAYOUTS; i++) if (strlen(names[i]) == n && !strncmp(p + 1, names[i], n)) known = i;
+        } else if (field % 3 == 1 && !n && known >= 0 && l->index[known] < 0) l->index[known] = field / 3;
         p = strchr(end + 1, '"');
     }
-    if (us < 0) { fprintf(stderr, "no US layout in the Desktop: text may come out wrong\n"); return -1; }
-    if ((unsigned)us == current || !set_layout(pid, us)) return -1;
-    msleep(50);
-    return (int)current;
+    if (l->index[LAYOUT_US] < 0) fprintf(stderr, "no US layout in the Desktop: text may come out wrong\n");
 }
 
-void desktop_layout_restore(uint32_t pid, int layout) {
-    if (layout < 0) return;
+static bool switch_to(struct desktop_layouts *l, int index) {
+    if (index < 0 || index == l->current) return index >= 0;
     msleep(100); // the last keys are still on their way
-    if (!set_layout(pid, layout)) fprintf(stderr, "Desktop keyboard layout not restored\n");
+    if (!set_layout(l->pid, index)) return false;
+    l->current = index;
+    msleep(50);
+    return true;
+}
+bool desktop_layout_use(struct desktop_layouts *l, enum layout which) { return switch_to(l, l->index[which]); }
+
+void desktop_layouts_restore(struct desktop_layouts *l) {
+    if (l->original >= 0 && !switch_to(l, l->original)) fprintf(stderr, "Desktop keyboard layout not restored\n");
 }

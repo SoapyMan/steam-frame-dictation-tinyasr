@@ -2,6 +2,7 @@
 #include "tinyasr.h"
 #include "tinylid.h"
 #include <dirent.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,16 @@
 // probability suggests (0.4 to 0.7 is usual for a few words), so only a pick below this one gives way to the language
 // of the phrase before. A phrase that gives no text in one of the two is tried in the other.
 #define MIN_PROBABILITY 0.3f
+
+// A word said alone ("Shine.") often comes out as nothing, depending on how it falls on the model's frames. A phrase
+// that gives no text is tried again with these many samples of silence before it. Not all phrases get them: some
+// come out worse that way.
+#define MAX_SILENCE 8000
+static const size_t silences[] = {0, MAX_SILENCE, 2400, 320};
+
+// Quiet phrases are made louder: the loudest 50 ms get this RMS. Louder ones stay as they are.
+#define MIN_LOUDNESS 0.06f
+#define LOUDNESS_WINDOW 800 // samples
 
 #define MAX_LANGUAGES 16
 #define MAX_MODELS 48
@@ -48,13 +59,13 @@ static bool load_lid(app *a) {
 }
 
 // Sets the language for a phrase. other: the one to try if that gives no text, or "".
-static void pick_language(app *a, const float *pcm, size_t n, char other[32]) {
+static void pick_language(app *a, const float *pcm, size_t n, char other[32], bool preview) {
     char found[32]; float p = 0;
     other[0] = 0;
     double t0 = monotonic_s();
     if (tinylid_detect(lid, pcm, n, a->lang, found, sizeof(found), &p) != 1) return;
     bool same = !strcmp(found, language), keep = !same && p < MIN_PROBABILITY;
-    fprintf(stderr, "language: %s (%.2f)%s%s in %.3fs\n", found, p, keep ? ", unsure: trying first " : "", keep ? language : "", monotonic_s() - t0);
+    if (!preview) fprintf(stderr, "language: %s (%.2f)%s%s in %.3fs\n", found, p, keep ? ", unsure: trying first " : "", keep ? language : "", monotonic_s() - t0);
     if (same) return;
     snprintf(other, 32, "%s", keep ? found : language);
     if (!keep) snprintf(language, sizeof(language), "%s", found);
@@ -190,21 +201,49 @@ static char *transcribe_in(app *a, const char *lang, const float *pcm, size_t n)
     return trimmed;
 }
 
-char *backend_transcribe(app *a, const uint8_t *pcm, size_t n) {
+static float gain_for(const int16_t *s, size_t n) {
+    float loudest = 0;
+    for (size_t i = 0; i + LOUDNESS_WINDOW <= n; i += LOUDNESS_WINDOW) {
+        float sum = 0;
+        for (size_t k = i; k < i + LOUDNESS_WINDOW; k++) sum += (float)s[k] * (float)s[k];
+        if (sum > loudest) loudest = sum;
+    }
+    float rms = sqrtf(loudest / LOUDNESS_WINDOW) / 32768.0f;
+    return rms > 0 && rms < MIN_LOUDNESS ? MIN_LOUDNESS / rms : 1;
+}
+
+// pcm has MAX_SILENCE before the n samples of the phrase. A preview is tried once: the next one comes soon.
+static char *transcribe_phrase(app *a, const char *lang, const float *pcm, size_t n, bool preview) {
+    size_t tries = preview ? 1 : sizeof(silences) / sizeof(silences[0]);
+    char *text = NULL;
+    for (size_t i = 0; i < tries && (!text || !*text); i++) {
+        free(text);
+        text = transcribe_in(a, lang, pcm + MAX_SILENCE - silences[i], silences[i] + n);
+    }
+    return text;
+}
+
+char *backend_transcribe(app *a, const uint8_t *pcm, size_t n, bool preview) {
     size_t samples = n / 2;
-    float *f32 = malloc((samples ? samples : 1) * sizeof(float));
+    float *f32 = calloc(MAX_SILENCE + samples, sizeof(float));
     if (!f32) return strdup("");
     const int16_t *s16 = (const int16_t *)pcm;
-    for (size_t i = 0; i < samples; i++) f32[i] = (float)s16[i] / 32768.0f;
+    float gain = gain_for(s16, samples) / 32768.0f;
+    for (size_t i = 0; i < samples; i++) {
+        float x = (float)s16[i] * gain;
+        f32[MAX_SILENCE + i] = x > 1 ? 1 : x < -1 ? -1 : x;
+    }
 
-    char other[32] = "";
-    if (lid) pick_language(a, f32, samples, other);
-    char *text = transcribe_in(a, language, f32, samples);
+    char other[32] = "", before[32];
+    memcpy(before, language, sizeof(before));
+    if (lid) pick_language(a, f32 + MAX_SILENCE, samples, other, preview);
+    char *text = transcribe_phrase(a, language, f32, samples, preview);
     if (!*text && other[0]) {
         free(text);
-        text = transcribe_in(a, other, f32, samples);
-        if (*text) { fprintf(stderr, "language: %s after all\n", other); snprintf(language, sizeof(language), "%s", other); }
+        text = transcribe_phrase(a, other, f32, samples, preview);
+        if (*text) { if (!preview) fprintf(stderr, "language: %s after all\n", other); snprintf(language, sizeof(language), "%s", other); }
     }
     free(f32);
+    if (preview) memcpy(language, before, sizeof(language)); // only whole phrases tell the language
     return dictionary_apply(text);
 }

@@ -22,7 +22,8 @@ bool backend_load(app *a) {
 
 void backend_free(app *a) { if(a->whisper_ctx) whisper_free(a->whisper_ctx); a->whisper_ctx=NULL; }
 
-char *backend_transcribe(app *a, const uint8_t *pcm, size_t n) {
+char *backend_transcribe(app *a, const uint8_t *pcm, size_t n, bool preview) {
+    if (preview) return NULL; // too slow for that
     if (!a->whisper_ctx) return strdup("");
     size_t samples = n / 2;
     float *f32 = malloc(samples * sizeof(float));

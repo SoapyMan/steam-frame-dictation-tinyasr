@@ -30,7 +30,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential curl ca-certificates git libwayland-dev libwayland-bin libxcb1-dev
+          sudo apt-get install -y build-essential curl ca-certificates git libwayland-dev libwayland-bin libxcb1-dev libpango1.0-dev pkg-config
 
       - name: Build TinyASR and unpack its models
         run: |

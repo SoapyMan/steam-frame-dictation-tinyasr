@@ -11,7 +11,8 @@ BACKEND ?= tinyasr
 ifeq ($(BACKEND),tinyasr)
 TINYASR_DIR ?= $(ROOT)/../tinyasr
 TINYASR_LIB ?= $(TINYASR_DIR)/target/release/libtinyasr.a
-CFLAGS += -I$(TINYASR_DIR)/include
+# It gives no text for noise, so quiet words need not be dropped.
+CFLAGS += -I$(TINYASR_DIR)/include -DDEFAULT_MIN_TRANSCRIBE_RMS=0
 LDFLAGS :=
 LDLIBS := $(TINYASR_LIB) -lm -lpthread -ldl
 else
@@ -19,10 +20,10 @@ LDFLAGS := -L$(WHISPER_DIR) -Wl,-rpath,'$$ORIGIN/../lib/whisper'
 LDLIBS := -lwhisper -lggml -lggml-base -lggml-cpu -lm -lpthread
 endif
 
-SOURCES := main.c util.c queues.c feedback.c output_uinput.c output_unicode.c audio_pw.c audio_policy.c transcriber.c dictionary.c transcriber_$(BACKEND).c session.c
+SOURCES := main.c util.c queues.c feedback.c output_uinput.c output_unicode.c audio_pw.c audio_policy.c transcriber.c dictionary.c transcriber_$(BACKEND).c session.c caption.c
 OBJECTS := $(SOURCES:.c=.o) gamescope-input-method.o
 PROTOCOL := $(ROOT)/third_party/gamescope/gamescope-input-method.xml
-LDLIBS += -lwayland-client -lxcb
+LDLIBS += -lwayland-client -lxcb -ldl $(shell pkg-config --libs pangocairo)
 TARGET := steam-frame-dictation
 
 all: $(TARGET)
@@ -35,6 +36,8 @@ gamescope-input-method-client.h: $(PROTOCOL)
 
 gamescope-input-method.c: $(PROTOCOL)
 	wayland-scanner private-code $< $@
+
+caption.o: CFLAGS += $(shell pkg-config --cflags pangocairo) -Wno-unused-variable
 
 output_unicode.o gamescope-input-method.o: gamescope-input-method-client.h
 
