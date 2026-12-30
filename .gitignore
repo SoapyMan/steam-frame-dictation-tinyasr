@@ -1,6 +1,8 @@
 # Build outputs
 native/steam-frame-dictation
 native/*.o
+native/gamescope-input-method.c
+native/gamescope-input-method-client.h
 bin/steam-frame-dictation
 
 # Large downloaded speech models and provider binaries

@@ -1,0 +1,35 @@
+# Your own words, one per line:  How to write it | how it is heard | more forms ...
+# Every form is replaced, whole words only, whatever the capitals. A form after "+" is also a hint: the recognizer
+# is told to expect it. Use it only for words it gets wrong: there is room for 32.
+
+# Steam and games
+Steam | стим | стима | стиму | стимом | стиме
+SteamVR | стим вр | стим ви ар | стим виар | steam vr | steam vair
+Steam Frame | стим фрейм | стим фрейма | стим фрейме
+Half-Life: Alyx | +халф лайф аликс | half life аликс | half life, аликс | half life alyx | half life alex | half life алекс
+Half-Life 2 | халф лайф 2 | халф лайф два | half life 2 | half life two
++Half-Life | халф лайф | half life
++Beat Saber | +бит сейбер | бит сабер | beat sabre | бет сибир
+
+# Apps
+Discord | дискорд | дискорда | дискорду | дискордом | дискорде
+WhatsApp | ватсап | ватсапа | ватсапу | ватсапом | ватсапе | ватсапп | вотсап | вотсапа | вотсапе | вацап | вацапе | whats app | what's app
+Telegram | телеграм | телеграма | телеграму | телеграмом | телеграме | телеграмм
+YouTube | ютуб | ютуба | ютубу | ютубом | ютубе | ютьюб | ютьюба | ютьюбе | you tube
+GitHub | гитхаб | гитхаба | гитхабу | гитхабом | гитхабе | git hub
+Google | гугл | гугла | гуглу | гуглом | гугле
+Chrome | гугл хром | google chrome
+Spotify | +спотифай | спотифая | спотифаю | спотифаем | спотифае
+Twitch | твич | твича | твичу | твичем | твиче
+TikTok | тикток | тиктока | тиктоке | тик ток | тик токе | tik tok
+Instagram | инстаграм | инстаграма | инстаграме | инстаграмм
+Netflix | нетфликс | нетфликса | нетфликсе
+
+# Slang
++вайб | вайп
++рофл
++имба
++рил
++агрись | огрись
++забайтил
++скибиди | скибеди

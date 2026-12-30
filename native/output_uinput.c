@@ -30,12 +30,35 @@ void type_text(int fd, const char *s) {
         if(!found) fprintf(stderr,"skip char 0x%02x\n", *p);
     }
 }
+// IBus Unicode entry, for the nested Desktop: Ctrl+Shift+U, the hex code, Space.
+static void type_unicode_keys(int fd, const char *s) {
+    for (const unsigned char *p=(const unsigned char*)s; *p;) {
+        if (*p < 0x80) { char one[2]={(char)*p++,0}; type_text(fd,one); continue; }
+        int more = *p >= 0xF0 ? 3 : *p >= 0xE0 ? 2 : 1;
+        uint32_t cp = *p++ & (0x3F >> more);
+        while (more-- && (*p & 0xC0) == 0x80) cp = cp<<6 | (*p++ & 0x3F);
+        char hex[16]; snprintf(hex,sizeof(hex),"%x",cp);
+        key_ev(fd,KEY_LEFTCTRL,true); tap(fd,KEY_U,true); key_ev(fd,KEY_LEFTCTRL,false);
+        type_text(fd,hex); tap(fd,KEY_SPACE,false);
+    }
+}
+bool output_text(app *a, const char *s) {
+    if (!strcmp(a->text_output,"gamescope")) return gamescope_type_text(a->text_socket, s);
+    if (a->ufd<0) return false;
+    if (!strcmp(s,"\n")) { type_text(a->ufd, s); return true; } // Enter is the same key in every layout
+    uint32_t desktop = nested_desktop_pid(a->display);
+    if (!desktop && strcmp(a->text_output,"desktop")) return gamescope_type_text(a->text_socket, s);
+    int layout = desktop_layout_us(desktop);
+    type_unicode_keys(a->ufd, s);
+    desktop_layout_restore(desktop, layout);
+    return true;
+}
 void *type_thread_main(void *vp) {
     app *a=vp; char *text=NULL;
     while(textq_pop(&a->textq, &text)) {
         if (a->quiet) fprintf(stderr,"type: <redacted>\n");
         else fprintf(stderr,"type: '%s'\n", text);
-        if(!a->dry_run && a->ufd>=0) type_text(a->ufd, text);
+        if(!a->dry_run && !output_text(a, text)) fprintf(stderr,"text not typed\n");
         free(text);
     }
     return NULL;
@@ -43,7 +66,7 @@ void *type_thread_main(void *vp) {
 int setup_uinput(const char *path) {
     int fd=open(path,O_WRONLY|O_NONBLOCK); if(fd<0) return -1;
     ioctl(fd, UI_SET_EVBIT, EV_KEY);
-    int keys[] = {KEY_LEFTSHIFT,KEY_SPACE,KEY_ENTER,KEY_MINUS,KEY_EQUAL,KEY_LEFTBRACE,KEY_RIGHTBRACE,KEY_BACKSLASH,KEY_SEMICOLON,KEY_APOSTROPHE,KEY_GRAVE,KEY_COMMA,KEY_DOT,KEY_SLASH,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9,KEY_0,KEY_A,KEY_B,KEY_C,KEY_D,KEY_E,KEY_F,KEY_G,KEY_H,KEY_I,KEY_J,KEY_K,KEY_L,KEY_M,KEY_N,KEY_O,KEY_P,KEY_Q,KEY_R,KEY_S,KEY_T,KEY_U,KEY_V,KEY_W,KEY_X,KEY_Y,KEY_Z};
+    int keys[] = {KEY_LEFTSHIFT,KEY_LEFTCTRL,KEY_SPACE,KEY_ENTER,KEY_MINUS,KEY_EQUAL,KEY_LEFTBRACE,KEY_RIGHTBRACE,KEY_BACKSLASH,KEY_SEMICOLON,KEY_APOSTROPHE,KEY_GRAVE,KEY_COMMA,KEY_DOT,KEY_SLASH,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9,KEY_0,KEY_A,KEY_B,KEY_C,KEY_D,KEY_E,KEY_F,KEY_G,KEY_H,KEY_I,KEY_J,KEY_K,KEY_L,KEY_M,KEY_N,KEY_O,KEY_P,KEY_Q,KEY_R,KEY_S,KEY_T,KEY_U,KEY_V,KEY_W,KEY_X,KEY_Y,KEY_Z};
     for(size_t i=0;i<sizeof(keys)/sizeof(keys[0]);i++) ioctl(fd, UI_SET_KEYBIT, keys[i]);
     struct uinput_setup us; memset(&us,0,sizeof(us)); snprintf(us.name,sizeof(us.name),"steam-frame-dictation"); us.id.bustype=BUS_USB; us.id.vendor=0x28de; us.id.product=0xd1c7; us.id.version=1;
     if(ioctl(fd, UI_DEV_SETUP, &us)<0 || ioctl(fd, UI_DEV_CREATE)<0) { close(fd); return -1; }

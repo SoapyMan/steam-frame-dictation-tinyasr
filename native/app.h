@@ -11,6 +11,9 @@
 #define DEFAULT_START_SOUND "/home/steamos/.local/share/Steam/steamui/sounds/recording_start.wav"
 #define DEFAULT_END_SOUND "/home/steamos/.local/share/Steam/steamui/sounds/recording_stop.wav"
 #define DEFAULT_WHISPER_MODEL "/home/steamos/voice-dictation/models/whisper/ggml-tiny.en.bin"
+#define DEFAULT_ASR_MODEL "/home/steamos/voice-dictation/models/tinyasr/en-ru-uk.tzf"
+#define DEFAULT_VAD_MODEL "/home/steamos/voice-dictation/models/tinyasr/silero_vad.onnx"
+#define DEFAULT_LID_MODEL "/home/steamos/voice-dictation/models/tinyasr/tinylid.bin"
 #define DEFAULT_TRIGGER_KEY 353
 #ifndef GIT_REVISION
 #define GIT_REVISION "unknown"
@@ -27,6 +30,10 @@ typedef struct { pthread_mutex_t mu; pthread_cond_t cv; text_node *head, *tail; 
 typedef struct app {
     const char *device, *uinput, *source, *start_sound, *end_sound;
     const char *whisper_model;
+    const char *asr_model, *vad_model, *lid_model, *dict, *lang, *wav, *type_text;
+    const char *text_output, *text_socket, *display;
+    int asr_threads;
+    double dict_score;
     int key, rate, chunk_bytes, whisper_threads, whisper_audio_ctx, whisper_max_tokens;
     double actionable_pause, final_pause, silence_threshold, no_speech_timeout, preroll, warmup;
     double min_segment_seconds, min_transcribe_rms;
@@ -34,6 +41,7 @@ typedef struct app {
     bool no_sounds, dry_run, quiet, duck_enabled, has_saved_volume;
     int ufd;
     struct whisper_context *whisper_ctx;
+    struct tinyasr_models *asr_models;
     seg_queue segq;
     text_queue textq;
 } app;
@@ -62,6 +70,11 @@ void play_sound(const char *path, bool wait_for_it);
 // output
 int setup_uinput(const char *path);
 void type_text(int fd, const char *s);
+bool output_text(app *a, const char *s);
+bool gamescope_type_text(const char *socket, const char *text);
+uint32_t nested_desktop_pid(const char *display);
+int desktop_layout_us(uint32_t pid);
+void desktop_layout_restore(uint32_t pid, int layout);
 void *type_thread_main(void *vp);
 
 // audio capture
@@ -74,7 +87,19 @@ void audio_policy_end(app *a);
 void audio_policy_volume_up(app *a);
 
 // transcriber
+char *trim_dup(const char *s);
 void *segment_thread_main(void *vp);
+
+// dictionary
+bool dictionary_load(const char *path);
+const char *dictionary_hints(void);
+char *dictionary_apply(char *text);
+
+// speech backend: transcriber_whisper.c or transcriber_tinyasr.c, chosen at build time (make BACKEND=...)
+void backend_quiet(void);
+bool backend_load(app *a);
+char *backend_transcribe(app *a, const uint8_t *pcm, size_t n);
+void backend_free(app *a);
 
 // session controller
 void run_utterance(app *a, int efd);

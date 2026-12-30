@@ -1,5 +1,4 @@
 #include "app.h"
-#include "whisper.h"
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
@@ -16,12 +15,8 @@
 volatile sig_atomic_t g_stop = 0;
 static void on_signal(int sig) { (void)sig; g_stop = 1; }
 
-static void quiet_log_callback(enum ggml_log_level level, const char *text, void *user_data) {
-    (void)level; (void)text; (void)user_data;
-}
-
 static void enable_quiet_mode(void) {
-    whisper_log_set(quiet_log_callback, NULL);
+    backend_quiet();
     int fd = open("/dev/null", O_WRONLY);
     if (fd >= 0) {
         dup2(fd, STDERR_FILENO);
@@ -71,6 +66,33 @@ static int uninstall_user_service(void) {
     return 0;
 }
 
+static uint32_t le32(const uint8_t *p) { return p[0] | p[1]<<8 | p[2]<<16 | (uint32_t)p[3]<<24; }
+
+static int transcribe_wav(app *a) {
+    FILE *f=fopen(a->wav,"rb"); if(!f){perror(a->wav); return 1;}
+    struct bytes b={0}; uint8_t buf[65536]; size_t r; int rc=1;
+    while((r=fread(buf,1,sizeof(buf),f))>0) bytes_append(&b,buf,r);
+    fclose(f);
+    if(b.n<12 || memcmp(b.p,"RIFF",4) || memcmp(b.p+8,"WAVE",4)) { fprintf(stderr,"not a WAV file\n"); goto out; }
+    bool fmt_ok=false;
+    for(size_t at=12; at+8<=b.n;) {
+        size_t len=le32(b.p+at+4), body=at+8; if(len>b.n-body) len=b.n-body;
+        if(!memcmp(b.p+at,"fmt ",4) && len>=16) {
+            const uint8_t *q=b.p+body;
+            fmt_ok = q[0]==1 && q[1]==0 && q[2]==1 && q[3]==0 && le32(q+4)==16000 && q[14]==16 && q[15]==0;
+        } else if(!memcmp(b.p+at,"data",4)) {
+            if(!fmt_ok) break;
+            double t0=monotonic_s(); char *text=backend_transcribe(a,b.p+body,len&~(size_t)1); double dt=monotonic_s()-t0;
+            printf("%s\n",text); fprintf(stderr,"%.2fs audio in %.3fs\n",len/32000.0,dt);
+            rc=*text?0:1; free(text); goto out;
+        }
+        at=body+len+(len&1);
+    }
+    fprintf(stderr,"need 16 kHz mono 16-bit PCM WAV\n");
+out:
+    bytes_free(&b); return rc;
+}
+
 static void usage(FILE *out, const char *argv0) {
     fprintf(out, "Steam Frame Dictation — offline voice typing\nUsage: %s [options]\n\n", argv0);
     fputs(
@@ -108,6 +130,27 @@ static void usage(FILE *out, const char *argv0) {
         "  --whisper-threads N            Inference threads (default: 4)\n"
         "  --whisper-audio-ctx N          Audio context size (default: 0 = full)\n"
         "  --whisper-max-tokens N         Segment token limit (default: 0 = unlimited)\n\n"
+        "TinyASR (builds with BACKEND=tinyasr):\n"
+        "  --asr-model PATH               Unpacked .tzf model file\n"
+        "  --vad-model PATH               Unpacked silero_vad.onnx\n"
+        "  --lang CODE[,CODE...]          Language of the model (default: en). Several, such as\n"
+        "                                ru,en: detected for each phrase; the first one counts\n"
+        "                                until a phrase is clearly in another\n"
+        "  --lid-model PATH               Unpacked tinylid.bin, for several languages\n"
+        "  --dictionary PATH              Your own words: see dictionary.txt\n"
+        "  --dictionary-score N           How strongly to expect them (default: 2; 0: only\n"
+        "                                replace the forms heard)\n"
+        "  --asr-threads N                Inference threads (default: 2)\n\n"
+        "Text output:\n"
+        "  --text-output MODE            auto: through Gamescope, or in the KDE Desktop as\n"
+        "                                keys and Ctrl+Shift+U codes (default)\n"
+        "                                gamescope, desktop: always that way\n"
+        "  --text-socket NAME            Gamescope Wayland socket (default: gamescope-0)\n"
+        "  --display NAME                Gamescope X display, to see the focus (default: :0)\n\n"
+        "Testing:\n"
+        "  --type-text TEXT              Type TEXT into the focused window and exit\n"
+        "  --transcribe-wav PATH          Print the text of a 16 kHz mono 16-bit WAV and\n"
+        "                                exit; no trigger, microphone or typing\n\n"
         "Audio feedback:\n"
         "  --duck-volume N               Playback volume cap while listening\n"
         "                                (default: 0.15; 1.0 = 100%, not a multiplier)\n"
@@ -123,7 +166,7 @@ static void usage(FILE *out, const char *argv0) {
 }
 
 static app default_app(void) {
-    return (app){.device=DEFAULT_DEVICE,.uinput=DEFAULT_UINPUT,.source=NULL,.start_sound=DEFAULT_START_SOUND,.end_sound=DEFAULT_END_SOUND,.whisper_model=DEFAULT_WHISPER_MODEL,.key=DEFAULT_TRIGGER_KEY,.rate=16000,.chunk_bytes=1600,.whisper_threads=4,.whisper_audio_ctx=0,.whisper_max_tokens=0,.actionable_pause=0.35,.final_pause=3.0,.silence_threshold=100.0,.no_speech_timeout=8.0,.preroll=0.3,.warmup=0.2,.min_segment_seconds=0.6,.min_transcribe_rms=150.0,.duck_volume=0.15,.duck_enabled=true,.ufd=-1};
+    return (app){.device=DEFAULT_DEVICE,.uinput=DEFAULT_UINPUT,.source=NULL,.start_sound=DEFAULT_START_SOUND,.end_sound=DEFAULT_END_SOUND,.whisper_model=DEFAULT_WHISPER_MODEL,.asr_model=DEFAULT_ASR_MODEL,.vad_model=DEFAULT_VAD_MODEL,.lid_model=DEFAULT_LID_MODEL,.lang="en",.asr_threads=2,.dict_score=2.0,.text_output="auto",.text_socket="gamescope-0",.display=":0",.key=DEFAULT_TRIGGER_KEY,.rate=16000,.chunk_bytes=1600,.whisper_threads=4,.whisper_audio_ctx=0,.whisper_max_tokens=0,.actionable_pause=0.35,.final_pause=3.0,.silence_threshold=100.0,.no_speech_timeout=8.0,.preroll=0.3,.warmup=0.2,.min_segment_seconds=0.6,.min_transcribe_rms=150.0,.duck_volume=0.15,.duck_enabled=true,.ufd=-1};
 }
 
 int main(int argc, char **argv) {
@@ -134,6 +177,19 @@ int main(int argc, char **argv) {
         else if(!strcmp(argv[i],"--whisper-threads")){NEEDVAL(); a.whisper_threads=atoi(argv[++i]);}
         else if(!strcmp(argv[i],"--whisper-audio-ctx")){NEEDVAL(); a.whisper_audio_ctx=atoi(argv[++i]);}
         else if(!strcmp(argv[i],"--whisper-max-tokens")){NEEDVAL(); a.whisper_max_tokens=atoi(argv[++i]);}
+        else if(!strcmp(argv[i],"--asr-model")){NEEDVAL(); a.asr_model=argv[++i];}
+        else if(!strcmp(argv[i],"--vad-model")){NEEDVAL(); a.vad_model=argv[++i];}
+        else if(!strcmp(argv[i],"--dictionary")){NEEDVAL(); a.dict=argv[++i];}
+        else if(!strcmp(argv[i],"--dictionary-score")){NEEDVAL(); a.dict_score=atof(argv[++i]);}
+        else if(!strcmp(argv[i],"--lid-model")){NEEDVAL(); a.lid_model=argv[++i];}
+        else if(!strcmp(argv[i],"--lang")){NEEDVAL(); a.lang=argv[++i];}
+        else if(!strcmp(argv[i],"--asr-threads")){NEEDVAL(); a.asr_threads=atoi(argv[++i]);}
+        else if(!strcmp(argv[i],"--text-output")){NEEDVAL(); a.text_output=argv[++i];
+            if(strcmp(a.text_output,"auto")&&strcmp(a.text_output,"gamescope")&&strcmp(a.text_output,"desktop")){fprintf(stderr,"--text-output: auto, gamescope or desktop\n"); return 2;}}
+        else if(!strcmp(argv[i],"--text-socket")){NEEDVAL(); a.text_socket=argv[++i];}
+        else if(!strcmp(argv[i],"--display")){NEEDVAL(); a.display=argv[++i];}
+        else if(!strcmp(argv[i],"--type-text")){NEEDVAL(); a.type_text=argv[++i];}
+        else if(!strcmp(argv[i],"--transcribe-wav")){NEEDVAL(); a.wav=argv[++i];}
         else if(!strcmp(argv[i],"--device")){NEEDVAL(); a.device=argv[++i];}
         else if(!strcmp(argv[i],"--uinput")){NEEDVAL(); a.uinput=argv[++i];}
         else if(!strcmp(argv[i],"--source")){NEEDVAL(); a.source=argv[++i];}
@@ -167,14 +223,12 @@ int main(int argc, char **argv) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     if (a.quiet) enable_quiet_mode();
-    if(!a.dry_run) { a.ufd=setup_uinput(a.uinput); if(a.ufd<0){perror("uinput"); return 1;} }
+    if(a.dict && !dictionary_load(a.dict)) return 1;
+    if(a.wav) { int rc = backend_load(&a) ? transcribe_wav(&a) : 1; backend_free(&a); return rc; }
+    if(!a.dry_run && strcmp(a.text_output,"gamescope")) { a.ufd=setup_uinput(a.uinput); if(a.ufd<0){perror("uinput"); return 1;} }
+    if(a.type_text) { bool ok=output_text(&a,a.type_text); if(a.ufd>=0){ioctl(a.ufd, UI_DEV_DESTROY); close(a.ufd);} return ok?0:1; }
     fprintf(stderr,"steam-frame-dictation %s\n", GIT_REVISION);
-    fprintf(stderr,"provider: libwhisper\n");
-    fprintf(stderr,"Loading Whisper model once: %s\n", a.whisper_model);
-    fprintf(stderr,"whisper settings: threads=%d audio_ctx=%d max_tokens=%d\n", a.whisper_threads, a.whisper_audio_ctx, a.whisper_max_tokens);
-    struct whisper_context_params cparams = whisper_context_default_params();
-    a.whisper_ctx = whisper_init_from_file_with_params(a.whisper_model, cparams);
-    if(!a.whisper_ctx){fprintf(stderr,"failed to load whisper model\n"); return 1;}
+    if(!backend_load(&a)) return 1;
     fprintf(stderr,"Ready. Press aux/side to start; short pauses commit silently, long pause stops. Press aux while dictating to stop early and send Return.\n");
     if(!a.no_sounds){ fprintf(stderr,"start sound: %s\nend sound:   %s\n",a.start_sound,a.end_sound); }
     fprintf(stderr,"segment filter: min %.2fs, rms %.0f\n", a.min_segment_seconds, a.min_transcribe_rms);
@@ -209,6 +263,6 @@ int main(int argc, char **argv) {
     one=0; ioctl(efd, EVIOCGRAB, &one); close(efd);
     segq_done(&a.segq); pthread_join(st,NULL); pthread_join(tt,NULL);
     if(a.ufd>=0){ ioctl(a.ufd, UI_DEV_DESTROY); close(a.ufd); }
-    if(a.whisper_ctx) whisper_free(a.whisper_ctx);
+    backend_free(&a);
     return 0;
 }
