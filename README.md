@@ -1,8 +1,14 @@
-# Steam Frame Dictation
+# Steam Frame Dictation (TinyASR)
 
-https://github.com/user-attachments/assets/c349ab1f-26a2-4fca-aa1a-0caed856ae62
+Offline dictation on the Steam Frame, in English, Russian and Ukrainian.
 
-Offline dictation on the Steam Frame.
+This is a fork of [khvn26/steam-frame-dictation](https://github.com/khvn26/steam-frame-dictation) by Kim Gustyr. What it
+changes:
+
+- **[TinyASR](https://github.com/dkaraush/tinyasr) instead of Whisper `tiny.en`**: a phrase takes well under 0.2 s.
+- **Russian and Ukrainian** next to English, with the language detected for each phrase if you like.
+- **Text goes in through Gamescope**, so it does not depend on the active keyboard layout and can be Cyrillic.
+- **A dictionary** for names and words the model does not know.
 
 MIT licensed. See [LICENSE](LICENSE) and [third-party notices](third_party/README.md).
 
@@ -11,10 +17,16 @@ MIT licensed. See [LICENSE](LICENSE) and [third-party notices](third_party/READM
 In your console, run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/khvn26/steam-frame-dictation/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/SoapyMan/steam-frame-dictation-tinyasr/main/install.sh | bash
 ```
 
-The installer copies the binary, Whisper libraries, and model to:
+For other languages than English, name them with `SFD_LANG`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SoapyMan/steam-frame-dictation-tinyasr/main/install.sh | SFD_LANG=ru,en bash
+```
+
+The installer copies the binary and models to:
 
 ```text
 ~/.local/share/steam-frame-dictation
@@ -25,6 +37,14 @@ and installs/enables the user service:
 ```text
 ~/.config/systemd/user/frame-dictation.service
 ```
+
+Your settings are in `~/.config/steam-frame-dictation`, which upgrades and `--uninstall` leave alone. Restart the
+service after a change:
+
+- `options`: `LANGUAGES=en`, `ru`, `uk`, or several, such as `ru,en`.
+- `dictionary.txt`: [your own words](#dictionary).
+
+It takes the place of the original Steam Frame Dictation, as both use the same service and folder.
 
 Version check:
 
@@ -50,6 +70,30 @@ During active dictation, the service lowers system audio volume, then restores t
 
 The daemon exclusively grabs the aux input device while running. This means that, currently, default aux behaviors like pointer/passthrough shortcuts are disrupted while the service is active.
 
+### Languages
+
+With several languages, each phrase (up to a short pause) is recognized in the one it is spoken in. A phrase is in one
+language as a whole: English names inside Russian speech come out in either script, which the dictionary can fix.
+
+### Text output
+
+- **Games, Steam and other Gamescope windows:** the text is inserted through Gamescope's input-method protocol.
+- **SteamOS Desktop:** Gamescope cannot insert text there. English is typed as keys, with the Desktop's US layout
+  switched on meanwhile; other letters are entered as Ctrl+Shift+U codes, about 0.1 s each, which works in applications
+  that use IBus.
+
+### Dictionary
+
+Each line of `dictionary.txt` is `How to write it | how it is heard | more forms ...`:
+
+```text
+Half-Life: Alyx | +халф лайф аликс | half life alex
+```
+
+Every form is replaced, whole words only. A form after `+` is also a hint that makes the model expect the word; there
+is room for 32, so keep them for words it gets wrong. To see what is heard, stop the service and run the program
+[without `--quiet`](#command-line-reference).
+
 ## Design goals
 
 - 0 idle CPU.
@@ -61,41 +105,35 @@ The daemon exclusively grabs the aux input device while running. This means that
 
 ## Performance
 
-Observations from manual testing on one Steam Frame, using CPU-only Whisper `tiny.en` with 2 threads, audio context 768, and a 32-token limit:
+Time to recognize a phrase, measured on one Steam Frame with synthesized speech: four phrases of 2.5 to 4.6 s, the
+median of three runs each. The pause that ends a phrase (0.35 s) and typing come on top.
 
-| Metric | Observed |
-| --- | --- |
-| Memory after startup | About 104 MiB reported by systemd |
-| Memory after dictation | Roughly 130–140 MiB, depending on the accounting method |
-| Transcription time per committed segment | About 1.1–1.3 seconds in the recent live test |
-| Example audio segments | 1.96 seconds of audio → 1.09 seconds processing; 11.05 seconds → 1.28 seconds |
-| CPU over a mostly idle session | About 10.4 CPU-seconds over 17 minutes, including several dictations |
+| Engine | Time per phrase | Languages |
+| --- | --- | --- |
+| **TinyASR `en-ru-uk`**, 2 threads | **47–78 ms** | English, Russian, Ukrainian |
+| Whisper `tiny.en`, built for the Frame's CPU (`i8mm`), 2 threads | 357–377 ms | English |
+| Whisper `small` q8, built for the Frame's CPU, 4 threads | 697–723 ms | multilingual |
+| Whisper `tiny.en`, generic ARM64 build as in the original, 2 threads | 1237–1283 ms | English |
 
-These are development measurements, not a controlled benchmark of every release. The CPU average is **not** active-inference CPU usage or a battery-life measurement. Idle work is small but not literally zero: the input loop wakes at most every 500 ms, and the model remains resident while the microphone is closed.
+The Whisper runs used an audio context of 768 and a limit of 32 tokens, as the original does. This is a small test, not
+a benchmark of accuracy. Detecting the language adds up to about 0.03 s. On the Frame's GPU,
+[tinyasr-gpu](https://github.com/pfrankov/tinyasr-gpu) was no faster than this on short phrases.
 
-Transcription timings exclude the pause needed to commit a segment (default 0.35 seconds), queue wait, and keyboard output. They are not end-to-end time-to-text guarantees. Longer segments, competing workloads, thermal conditions, and model/settings changes can affect latency and accuracy.
+Known limits: very short words, such as a lone "да", may give no text, and a word cut short may end in "...".
 
 ## Build
 
-Build and install the native binary:
+On ARM64 Linux with a C compiler, make, Rust, `wayland-scanner` and the development files of wayland-client and xcb
+(the `steamrt4` ARM64 SDK container has all but Rust), with both repositories next to each other:
 
 ```bash
-cd ~/voice-dictation/native
-make install
+git clone https://github.com/dkaraush/tinyasr
+(cd tinyasr && cargo build --release --features c-api)
+make -C steam-frame-dictation/native
 ```
 
-This installs:
-
-```text
-~/voice-dictation/bin/steam-frame-dictation
-```
-
-The runtime links directly against the bundled whisper.cpp libraries under:
-
-```text
-~/voice-dictation/lib/whisper
-~/voice-dictation/include
-```
+`TINYASR_DIR` and `TINYASR_LIB` name another checkout or library. `make BACKEND=whisper` builds the original engine
+against whisper.cpp in `lib/whisper`. [release.yml](.github/workflows/release.yml) shows a whole release build.
 
 ## Service
 
@@ -121,21 +159,13 @@ After rebuilding:
 systemctl --user restart frame-dictation.service
 ```
 
-Current service command:
-
-```text
-~/.local/share/steam-frame-dictation/bin/steam-frame-dictation --whisper-model ~/.local/share/steam-frame-dictation/models/whisper/ggml-tiny.en.bin --whisper-threads 2 --whisper-audio-ctx 768 --whisper-max-tokens 32 --quiet
-```
-
 ## Tuned defaults
 
 Most of these were achieved via trial and error / manual testing:
 
 - aux/side trigger: evdev key code `353`
-- Whisper model: `models/whisper/ggml-tiny.en.bin`
-- Whisper threads: `2` in the service
-- Whisper audio context: `768` in the service
-- Whisper max tokens: `32` in the service
+- inference threads: `2`
+- dictionary hint strength: `2`
 - actionable pause: `0.35s`
 - final pause: `3.0s`
 - audio format: `16000 Hz`, mono signed 16-bit PCM
@@ -172,7 +202,7 @@ Most of these were achieved via trial and error / manual testing:
 | `--key N` | Trigger key code; `353` (aux). |
 | `--uinput PATH` | Virtual keyboard device; `/dev/uinput`. |
 | `--source NAME` | PipeWire target passed to `pw-record`; defaults to the system microphone. |
-| `--rate N` | Capture sample rate; `16000` Hz. **Keep at 16000**: the Whisper path expects 16 kHz and does not resample other rates. |
+| `--rate N` | Capture sample rate; `16000` Hz. **Keep at 16000**: recognition expects 16 kHz and does not resample other rates. |
 | `--chunk-bytes N` | PCM read size; `1600` bytes. Audio is mono signed 16-bit PCM. |
 | `--preroll-seconds N` | Audio retained before detected speech; `0.3` seconds. |
 | `--recorder-warmup-seconds N` | Capture warmup before the start chime; `0.2` seconds. |
@@ -190,7 +220,36 @@ Most of these were achieved via trial and error / manual testing:
 
 RMS values are in signed 16-bit PCM amplitude units, not dB. Segment duration includes any retained leading/trailing audio; these filters are not a speech-recognition confidence score.
 
+### Recognition
+
+| Flag | Behavior / default |
+| --- | --- |
+| `--asr-model PATH` | Unpacked TinyASR `.tzf` model. The service passes the installed one. |
+| `--vad-model PATH` | Unpacked `silero_vad.onnx`. |
+| `--lid-model PATH` | Unpacked `tinylid.bin`; needed for several languages. |
+| `--lang CODE[,CODE...]` | Language of the model; `en`. Several: detected for each phrase. |
+| `--asr-threads N` | Inference threads; `2`. |
+| `--dictionary PATH` | Your own words; none. |
+| `--dictionary-score N` | Strength of its hints; `2`. `0`: only replace. |
+
+### Text output
+
+| Flag | Behavior / default |
+| --- | --- |
+| `--text-output MODE` | `auto`; `gamescope` or `desktop` to always use that way. |
+| `--text-socket NAME` | Gamescope's Wayland socket; `gamescope-0`. |
+| `--display NAME` | Gamescope's X display, read to see the focus; `:0`. |
+
+### Testing
+
+| Flag | Behavior / default |
+| --- | --- |
+| `--transcribe-wav PATH` | Print the text of a 16 kHz mono 16-bit WAV and exit. |
+| `--type-text TEXT` | Type TEXT into the focused window and exit. |
+
 ### Whisper
+
+Only in builds with `BACKEND=whisper`, which also use `--lang` (one language).
 
 | Flag | Behavior / default |
 | --- | --- |

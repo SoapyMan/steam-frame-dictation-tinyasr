@@ -2,7 +2,7 @@
 # Download a published release; no compiler or source checkout required.
 set -euo pipefail
 main() {
-  local repo=khvn26/steam-frame-dictation tag url archive checksum root asset
+  local repo=SoapyMan/steam-frame-dictation-tinyasr tag url archive checksum root asset
   # Global so the EXIT trap can clean up after main returns.
   work=''
   [[ $(id -u) != 0 ]] || { echo 'Run as your normal user, not sudo/root.' >&2; return 1; }

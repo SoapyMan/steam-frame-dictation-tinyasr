@@ -6,18 +6,20 @@ SERVICE_NAME="frame-dictation.service"
 INSTALL_DIR="${STEAM_FRAME_DICTATION_PREFIX:-$HOME/.local/share/$APP_NAME}"
 SERVICE_DIR="$HOME/.config/systemd/user"
 SERVICE_PATH="$SERVICE_DIR/$SERVICE_NAME"
+# The user's own settings: kept by upgrades and --uninstall.
+CONFIG_DIR="$HOME/.config/$APP_NAME"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
-if [[ -d "$SCRIPT_DIR/bin" && -d "$SCRIPT_DIR/lib/whisper" && -d "$SCRIPT_DIR/models/whisper" ]]; then
-  # Release archive layout: install.sh next to bin/, lib/, models/.
+if [[ -d "$SCRIPT_DIR/bin" && -d "$SCRIPT_DIR/models/tinyasr" ]]; then
+  # Release archive layout: install.sh next to bin/, models/.
   ROOT_DIR="$SCRIPT_DIR"
 fi
 
 BIN_SRC="$ROOT_DIR/bin/$APP_NAME"
-LIB_SRC="$ROOT_DIR/lib/whisper"
-MODEL_SRC="$ROOT_DIR/models/whisper/ggml-tiny.en.bin"
+MODEL_SRC="$ROOT_DIR/models/tinyasr"
+MODELS=(en-ru-uk.tzf silero_vad.onnx tinylid.bin)
 
 need_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -66,22 +68,26 @@ elif [[ ! -x "$BIN_SRC" ]]; then
   fi
 fi
 
-if [[ ! -d "$LIB_SRC" ]]; then
-  echo "error: whisper libraries not found: $LIB_SRC" >&2
-  exit 1
-fi
-if [[ ! -f "$MODEL_SRC" ]]; then
-  echo "error: whisper model not found: $MODEL_SRC" >&2
-  exit 1
-fi
+for model in "${MODELS[@]}"; do
+  if [[ ! -f "$MODEL_SRC/$model" ]]; then
+    echo "error: model not found: $MODEL_SRC/$model" >&2
+    exit 1
+  fi
+done
 
 systemctl --user stop "$SERVICE_NAME" >/dev/null 2>&1 || true
 
-mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/lib" "$INSTALL_DIR/models/whisper" "$SERVICE_DIR"
+mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/models/tinyasr" "$SERVICE_DIR" "$CONFIG_DIR"
 install -m 0755 "$BIN_SRC" "$INSTALL_DIR/bin/$APP_NAME"
-rm -rf "$INSTALL_DIR/lib/whisper"
-cp -a "$LIB_SRC" "$INSTALL_DIR/lib/whisper"
-install -m 0644 "$MODEL_SRC" "$INSTALL_DIR/models/whisper/ggml-tiny.en.bin"
+# Left by versions that used Whisper.
+rm -rf "$INSTALL_DIR/lib/whisper" "$INSTALL_DIR/models/whisper"
+for model in "${MODELS[@]}"; do install -m 0644 "$MODEL_SRC/$model" "$INSTALL_DIR/models/tinyasr/$model"; done
+[[ -e "$CONFIG_DIR/dictionary.txt" ]] || install -m 0644 "$ROOT_DIR/dictionary.txt" "$CONFIG_DIR/dictionary.txt"
+if [[ -n "${SFD_LANG:-}" || ! -e "$CONFIG_DIR/options" ]]; then
+  LANGUAGES="${SFD_LANG:-en}"
+  [[ "$LANGUAGES" =~ ^(en|ru|uk)(,(en|ru|uk))*$ ]] || { echo "error: SFD_LANG: en, ru, uk or a list such as ru,en" >&2; exit 1; }
+  printf '# en, ru, uk, or several, such as ru,en: detected for each phrase\nLANGUAGES=%s\n' "$LANGUAGES" > "$CONFIG_DIR/options"
+fi
 if [[ -f "$ROOT_DIR/README.md" ]]; then
   install -m 0644 "$ROOT_DIR/README.md" "$INSTALL_DIR/README.md"
 fi
@@ -95,8 +101,8 @@ After=pipewire.service pipewire-pulse.service
 
 [Service]
 Type=simple
-Environment=LD_LIBRARY_PATH=$INSTALL_DIR/lib/whisper
-ExecStart=$INSTALL_DIR/bin/$APP_NAME --whisper-model $INSTALL_DIR/models/whisper/ggml-tiny.en.bin --whisper-threads 2 --whisper-audio-ctx 768 --whisper-max-tokens 32 --quiet
+EnvironmentFile=$CONFIG_DIR/options
+ExecStart=$INSTALL_DIR/bin/$APP_NAME --asr-model $INSTALL_DIR/models/tinyasr/en-ru-uk.tzf --vad-model $INSTALL_DIR/models/tinyasr/silero_vad.onnx --lid-model $INSTALL_DIR/models/tinyasr/tinylid.bin --lang \${LANGUAGES} --dictionary $CONFIG_DIR/dictionary.txt --quiet
 Restart=on-failure
 RestartSec=2
 
@@ -111,5 +117,6 @@ VERSION="$($INSTALL_DIR/bin/$APP_NAME --version 2>/dev/null || true)"
 echo "Installed $VERSION"
 echo "Service: $SERVICE_NAME"
 echo "Install dir: $INSTALL_DIR"
+echo "Settings: $CONFIG_DIR ($(grep -E '^LANGUAGES=' "$CONFIG_DIR/options"))"
 echo
 systemctl --user --no-pager --full status "$SERVICE_NAME" | sed -n '1,18p'

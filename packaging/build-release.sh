@@ -15,18 +15,17 @@ require_path() {
   fi
 }
 
-require_path "$ROOT/lib/whisper"
-require_path "$ROOT/models/whisper/ggml-tiny.en.bin"
-require_path "$ROOT/include/whisper.h"
+MODELS=(en-ru-uk.tzf silero_vad.onnx tinylid.bin)
+for model in "${MODELS[@]}"; do require_path "$ROOT/models/tinyasr/$model"; done
 
 make -C "$ROOT/native" clean
 make -C "$ROOT/native" GIT_REVISION="$VERSION"
 
 rm -rf "$STAGE"
-mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/models/whisper"
+mkdir -p "$STAGE/bin" "$STAGE/models/tinyasr"
 install -m 0755 "$ROOT/native/steam-frame-dictation" "$STAGE/bin/steam-frame-dictation"
-cp -a "$ROOT/lib/whisper" "$STAGE/lib/whisper"
-install -m 0644 "$ROOT/models/whisper/ggml-tiny.en.bin" "$STAGE/models/whisper/ggml-tiny.en.bin"
+for model in "${MODELS[@]}"; do install -m 0644 "$ROOT/models/tinyasr/$model" "$STAGE/models/tinyasr/$model"; done
+install -m 0644 "$ROOT/dictionary.txt" "$STAGE/dictionary.txt"
 install -m 0755 "$ROOT/packaging/install.sh" "$STAGE/install.sh"
 install -m 0644 "$ROOT/README.md" "$STAGE/README.md"
 

@@ -2,13 +2,19 @@
 
 Steam Frame Dictation is MIT licensed; see the root LICENSE.
 
-- whisper.cpp / ggml libraries and headers: MIT, copyright the ggml authors.
-  Release builds use commit `d1be6fde11ac6e0407606b4e42fe72d34add8037` of
-  https://github.com/ggml-org/whisper.cpp. See `whisper.cpp-LICENSE`.
-- Whisper tiny.en model weights: MIT, copyright OpenAI. See
-  `whisper-model-LICENSE` and https://github.com/openai/whisper#license.
-  The ggml-format model is distributed from
-  https://huggingface.co/ggerganov/whisper.cpp.
+- TinyASR (statically linked) and its models `en-ru-uk.tzf` and `tinylid.bin`: Apache License 2.0, see
+  `tinyasr-LICENSE`. Release builds use commit `c2e03f26442ab2e4b9e14c3919a85eede2f86d84` of
+  https://github.com/dkaraush/tinyasr, unmodified. The models were trained primarily on
+  [YODAS v3](https://huggingface.co/datasets/espnet/yodas3) (ESPnet, CC BY 3.0).
+- Silero VAD model `silero_vad.onnx`: MIT, see `silero-vad-LICENSE` and
+  https://github.com/snakers4/silero-vad.
+- `gamescope/gamescope-input-method.xml`: Gamescope's input-method protocol; its license is in the file.
+- The way text is given to Gamescope and to the nested KDE Desktop follows what
+  [Steam Frame Full Keyboard](https://github.com/TaiKeid/steam-frame-full-keyboard) (MIT, Copyright (c) 2026 TaiKeid
+  and contributors) found out and documented.
+
+Builds with `BACKEND=whisper` use whisper.cpp / ggml (MIT, see `whisper.cpp-LICENSE`) and OpenAI's Whisper model
+weights (MIT, see `whisper-model-LICENSE`). Releases contain neither.
 
 SteamOS feedback sounds are referenced from the user's existing Steam installation;
 we do not bundle them. System tools and system libraries are provided by SteamOS,
