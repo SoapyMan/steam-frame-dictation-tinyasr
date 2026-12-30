@@ -1,13 +1,13 @@
 # Steam Frame Dictation (TinyASR)
 
-Offline dictation on the Steam Frame, in English, Russian and Ukrainian.
+Offline dictation on the Steam Frame, in the languages you speak.
 
 This is a fork of [khvn26/steam-frame-dictation](https://github.com/khvn26/steam-frame-dictation) by Kim Gustyr. What it
 changes:
 
 - **[TinyASR](https://github.com/dkaraush/tinyasr) instead of Whisper `tiny.en`**: a phrase takes well under 0.2 s.
-- **Russian and Ukrainian** next to English, with the language detected for each phrase if you like.
-- **Text goes in through Gamescope**, so it does not depend on the active keyboard layout and can be Cyrillic.
+- **Over 70 languages**: the installer gets the models for yours, and the language of each phrase is detected.
+- **Text goes in through Gamescope**, so it does not depend on the active keyboard layout and can be in any script.
 - **A dictionary** for names and words the model does not know.
 
 MIT licensed. See [LICENSE](LICENSE) and [third-party notices](third_party/README.md).
@@ -20,10 +20,11 @@ In your console, run:
 curl -fsSL https://raw.githubusercontent.com/SoapyMan/steam-frame-dictation-tinyasr/main/install.sh | bash
 ```
 
-For other languages than English, name them with `SFD_LANG`:
+The installer takes the languages Steam, the Desktop and the system are set to, adds English, and downloads the speech
+models for them, 30 to 40 MB each. To choose the languages yourself, now or later, name them:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/SoapyMan/steam-frame-dictation-tinyasr/main/install.sh | SFD_LANG=ru,en bash
+curl -fsSL https://raw.githubusercontent.com/SoapyMan/steam-frame-dictation-tinyasr/main/install.sh | SFD_LANG=de,en bash
 ```
 
 The installer copies the binary and models to:
@@ -41,7 +42,7 @@ and installs/enables the user service:
 Your settings are in `~/.config/steam-frame-dictation`, which upgrades and `--uninstall` leave alone. Restart the
 service after a change:
 
-- `options`: `LANGUAGES=en`, `ru`, `uk`, or several, such as `ru,en`.
+- `options`: the languages. A new one needs its model, so run the installer with `SFD_LANG` instead.
 - `dictionary.txt`: [your own words](#dictionary).
 
 It takes the place of the original Steam Frame Dictation, as both use the same service and folder.
@@ -71,6 +72,12 @@ During active dictation, the service lowers system audio volume, then restores t
 The daemon exclusively grabs the aux input device while running. This means that, currently, default aux behaviors like pointer/passthrough shortcuts are disrupted while the service is active.
 
 ### Languages
+
+[models.txt](packaging/models.txt) lists the codes. Some languages come in variants, such as `zh` and `zh-Hant`. The
+first language counts when none is clear. Name only those you dictate in: fewer are easier to tell apart, and each
+model takes memory.
+
+Only English and Russian were tried by voice on a Steam Frame so far.
 
 With several languages, each phrase (up to a short pause) is recognized in the one it is spoken in. A phrase is in one
 language as a whole: English names inside Russian speech come out in either script, which the dictionary can fix.
@@ -224,7 +231,7 @@ RMS values are in signed 16-bit PCM amplitude units, not dB. Segment duration in
 
 | Flag | Behavior / default |
 | --- | --- |
-| `--asr-model PATH` | Unpacked TinyASR `.tzf` model. The service passes the installed one. |
+| `--asr-model PATH` | Unpacked TinyASR `.tzf` model, or a directory of them, of which those for `--lang` are used. |
 | `--vad-model PATH` | Unpacked `silero_vad.onnx`. |
 | `--lid-model PATH` | Unpacked `tinylid.bin`; needed for several languages. |
 | `--lang CODE[,CODE...]` | Language of the model; `en`. Several: detected for each phrase. |

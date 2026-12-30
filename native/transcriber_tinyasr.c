@@ -1,6 +1,7 @@
 #include "app.h"
 #include "tinyasr.h"
 #include "tinylid.h"
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,15 @@
 // probability suggests (0.4 to 0.7 is usual for a few words), so only a pick below this one gives way to the language
 // of the phrase before. A phrase that gives no text in one of the two is tried in the other.
 #define MIN_PROBABILITY 0.3f
+
+#define MAX_LANGUAGES 16
+#define MAX_MODELS 48
+
+// The languages of --lang, each with the model that recognizes it.
+static struct { char code[32]; const tinyasr_models *model; } languages[MAX_LANGUAGES];
+static int language_count;
+static tinyasr_models *models[MAX_MODELS]; // NULL: not needed for these languages
+static int model_count;
 
 static TinylidModel *lid;
 static char language[32]; // of the last phrase; at first the first one of --lang
@@ -50,34 +60,90 @@ static void pick_language(app *a, const float *pcm, size_t n, char other[32]) {
     if (!keep) snprintf(language, sizeof(language), "%s", found);
 }
 
-bool backend_load(app *a) {
-    char err[512] = "";
-    fprintf(stderr,"provider: tinyasr %u\n", tinyasr_version());
-    fprintf(stderr,"Loading TinyASR model once: %s\n", a->asr_model);
-    a->asr_models = tinyasr_load_file(a->asr_model, a->vad_model, err, sizeof(err));
-    if (!a->asr_models) { fprintf(stderr,"failed to load tinyasr model: %s\n", err); return false; }
-    tinyasr_set_threads(a->asr_models, a->asr_threads > 1 ? (uint32_t)a->asr_threads : 1);
+static bool has_language(const tinyasr_models *m, const char *lang, char *err, size_t err_len) {
+    tinyasr_file *f = tinyasr_file_new(m, lang, 0, err, err_len);
+    tinyasr_file_free(f);
+    return f != NULL;
+}
 
-    // Reject a bad --lang at startup rather than at the first phrase.
-    int count = 0;
-    for (const char *p = a->lang;; count++) {
+static bool load_model(app *a, const char *path) {
+    char err[512] = "";
+    if (model_count == MAX_MODELS) { fprintf(stderr,"too many models: %s\n", path); return false; }
+    tinyasr_models *m = tinyasr_load_file(path, a->vad_model, err, sizeof(err));
+    if (!m) { fprintf(stderr,"failed to load tinyasr model: %s: %s\n", path, err); return false; }
+    tinyasr_set_threads(m, a->asr_threads > 1 ? (uint32_t)a->asr_threads : 1);
+    models[model_count++] = m;
+    return true;
+}
+
+static int is_model(const struct dirent *e) {
+    size_t n = strlen(e->d_name);
+    return n > 4 && !strcmp(e->d_name + n - 4, ".tzf");
+}
+
+// --asr-model: one model, or a directory of them.
+static bool load_models(app *a) {
+    struct dirent **found;
+    int n = scandir(a->asr_model, &found, is_model, alphasort);
+    if (n < 0) return load_model(a, a->asr_model);
+    bool ok = n > 0;
+    if (!n) fprintf(stderr,"no .tzf models in %s\n", a->asr_model);
+    for (int i = 0; i < n; i++) {
+        char path[4096];
+        snprintf(path, sizeof(path), "%s/%s", a->asr_model, found[i]->d_name);
+        ok = ok && load_model(a, path);
+        free(found[i]);
+    }
+    free(found);
+    return ok;
+}
+
+// Gives each language its model: of several that have it, the one with the most of these languages.
+static bool assign_models(void) {
+    int score[MAX_MODELS] = {0};
+    bool used[MAX_MODELS] = {false};
+    char err[512] = "";
+    for (int m = 0; m < model_count; m++)
+        for (int l = 0; l < language_count; l++) score[m] += has_language(models[m], languages[l].code, err, sizeof(err));
+    for (int l = 0; l < language_count; l++) {
+        int best = -1;
+        for (int m = 0; m < model_count; m++)
+            if ((best < 0 || score[m] > score[best]) && has_language(models[m], languages[l].code, err, sizeof(err))) best = m;
+        if (best < 0) {
+            fprintf(stderr,"no model for the language '%s'; there are:", languages[l].code);
+            for (int m = 0; m < model_count; m++)
+                for (uint32_t i = 0; i < tinyasr_lang_count(models[m]); i++) fprintf(stderr," %s", tinyasr_lang(models[m], i));
+            fprintf(stderr,"\n");
+            return false;
+        }
+        languages[l].model = models[best];
+        used[best] = true;
+    }
+    for (int m = 0; m < model_count; m++) if (!used[m]) { tinyasr_free(models[m]); models[m] = NULL; }
+    return true;
+}
+
+bool backend_load(app *a) {
+    fprintf(stderr,"provider: tinyasr %u\n", tinyasr_version());
+    for (const char *p = a->lang;;) {
         size_t n = strcspn(p, ",");
-        char one[32];
-        snprintf(one, sizeof(one), "%.*s", (int)n, p);
-        tinyasr_file *f = tinyasr_file_new(a->asr_models, one, 0, err, sizeof(err));
-        if (!f) { fprintf(stderr,"tinyasr language '%s': %s\n", one, err); return false; }
-        tinyasr_file_free(f);
-        if (!count) snprintf(language, sizeof(language), "%s", one);
-        if (!p[n]) { count++; break; }
+        if (language_count == MAX_LANGUAGES || n >= sizeof(languages[0].code)) { fprintf(stderr,"bad --lang: %s\n", a->lang); return false; }
+        snprintf(languages[language_count++].code, sizeof(languages[0].code), "%.*s", (int)n, p);
+        if (!p[n]) break;
         p += n + 1;
     }
-    if (count > 1 && !load_lid(a)) return false;
-    fprintf(stderr,"tinyasr settings: lang=%s%s threads=%d\n", a->lang, count > 1 ? " (detected per phrase)" : "", a->asr_threads);
+    fprintf(stderr,"Loading TinyASR once: %s\n", a->asr_model);
+    if (!load_models(a) || !assign_models()) return false;
+    snprintf(language, sizeof(language), "%s", languages[0].code);
+    if (language_count > 1 && !load_lid(a)) return false;
+    fprintf(stderr,"tinyasr settings: lang=%s%s threads=%d\n", a->lang, language_count > 1 ? " (detected per phrase)" : "", a->asr_threads);
     return true;
 }
 
 void backend_free(app *a) {
-    tinyasr_free(a->asr_models); a->asr_models = NULL;
+    (void)a;
+    for (int m = 0; m < model_count; m++) tinyasr_free(models[m]);
+    model_count = language_count = 0;
     tinylid_free(lid); lid = NULL;
 }
 
@@ -106,7 +172,9 @@ static void append_words(struct bytes *out, const char *json) {
 
 static char *transcribe_in(app *a, const char *lang, const float *pcm, size_t n) {
     char err[512] = "";
-    tinyasr_file *f = tinyasr_file_new(a->asr_models, lang, 0, err, sizeof(err));
+    const tinyasr_models *m = languages[0].model;
+    for (int l = 1; l < language_count; l++) if (!strcmp(languages[l].code, lang)) m = languages[l].model;
+    tinyasr_file *f = tinyasr_file_new(m, lang, 0, err, sizeof(err));
     if (!f) { fprintf(stderr,"tinyasr: %s\n", err); return strdup(""); }
     if (dictionary_hints() && a->dict_score > 0) tinyasr_file_set_context(f, dictionary_hints(), NULL, NULL, (float)a->dict_score);
     struct bytes out = {0};

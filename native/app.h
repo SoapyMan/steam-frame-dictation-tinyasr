@@ -41,7 +41,6 @@ typedef struct app {
     bool no_sounds, dry_run, quiet, duck_enabled, has_saved_volume;
     int ufd;
     struct whisper_context *whisper_ctx;
-    struct tinyasr_models *asr_models;
     seg_queue segq;
     text_queue textq;
 } app;

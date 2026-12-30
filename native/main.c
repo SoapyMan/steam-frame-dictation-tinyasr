@@ -131,7 +131,7 @@ static void usage(FILE *out, const char *argv0) {
         "  --whisper-audio-ctx N          Audio context size (default: 0 = full)\n"
         "  --whisper-max-tokens N         Segment token limit (default: 0 = unlimited)\n\n"
         "TinyASR (builds with BACKEND=tinyasr):\n"
-        "  --asr-model PATH               Unpacked .tzf model file\n"
+        "  --asr-model PATH               Unpacked .tzf model, or a directory of them\n"
         "  --vad-model PATH               Unpacked silero_vad.onnx\n"
         "  --lang CODE[,CODE...]          Language of the model (default: en). Several, such as\n"
         "                                ru,en: detected for each phrase; the first one counts\n"
